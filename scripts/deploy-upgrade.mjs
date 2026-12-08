@@ -2,6 +2,7 @@
 // Credentials stay inside Vercel. SQL and access tests share one transaction.
 import { readFile } from 'node:fs/promises';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
+import { rootCertificates } from 'node:tls';
 import pg from 'pg';
 
 const ref = 'vtjoeaacmcucibfnfrbq';
@@ -70,7 +71,12 @@ async function deploy() {
   check([url.hostname, decodeURIComponent(url.username)].some(value => value.includes(ref)), 'PostgreSQL connection points to a different project');
   const frontend = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
   check(frontend && new URL(frontend).hostname === `${ref}.supabase.co`, 'Frontend/database project mismatch');
-  const client = new pg.Client({ connectionString, connectionTimeoutMillis: 15000, query_timeout: 60000 });
+  const ca = await readFile(new URL('./supabase-root-ca.crt', import.meta.url), 'utf8');
+  // pg URL SSL parameters override the explicit SSL options; retain strict
+  // hostname verification and trust Supabase's documented private root CA.
+  for (const parameter of ['sslmode', 'sslcert', 'sslkey', 'sslrootcert']) url.searchParams.delete(parameter);
+  const client = new pg.Client({ connectionString: url.toString(), ssl: { ca: [...rootCertificates, ca], rejectUnauthorized: true },
+    connectionTimeoutMillis: 15000, query_timeout: 60000 });
   try {
     await client.connect();
     await client.query('BEGIN');
