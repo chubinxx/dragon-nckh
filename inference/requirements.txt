@@ -1,0 +1,9 @@
+ultralytics==8.4.155
+gradio==6.33.0
+spaces
+lap==0.5.14
+openvino==2026.5.0
+opencv-python-headless>=4.10,<6
+pillow>=11,<13
+pyyaml>=6,<7
+huggingface-hub>=1.16,<3

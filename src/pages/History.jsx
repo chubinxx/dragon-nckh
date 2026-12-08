@@ -1,302 +1,122 @@
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Download, RefreshCw, Search, SlidersHorizontal, MapPin, Image as ImageIcon } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
-import { Filter, RefreshCw, CheckSquare, Square, Calendar, Loader2, Trash2, Download } from 'lucide-react';
+import { CLASS_LABELS, SEVERITY_LABELS, REVIEW_LABELS } from '../lib/detection-labels';
+import { validCoordinates } from '../lib/geo';
+import DetectionEditor from '../components/DetectionEditor';
+import { detectFrame } from '../lib/detection-api';
+import { reserveFrame } from '../lib/scan-policy';
+import './Records.css';
 
 export default function History() {
-  const [detections, setDetections] = useState([]);
-  const [filteredData, setFilteredData] = useState([]);
-  const { profile } = useAuth();
-  
-  // Filters
-  const [filterClass, setFilterClass] = useState('all');
-  const [filterSeverity, setFilterSeverity] = useState('all');
-  const [dateRange, setDateRange] = useState({ start: '', end: '' });
-  
-  // Selection
-  const [selectedIds, setSelectedIds] = useState([]);
-  
-  // Re-evaluation & Loading states
-  const [isReevaluating, setIsReevaluating] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [progress, setProgress] = useState({ current: 0, total: 0 });
-
-  const hfUrl = localStorage.getItem('hf_api_url') || 'https://YOUR-HF-SPACE.hf.space';
-
-  const fetchDetections = async () => {
-    let query = supabase.from('detections')
-      .select('*, custom_users(username)')
-      .order('created_at', { ascending: false });
-      
-    if (profile?.role !== 'admin') {
-      query = query.eq('user_id', profile?.id);
-    }
-    
-    const { data } = await query;
-    if (data) {
-      setDetections(data);
-      applyFilters(data, filterClass, filterSeverity, dateRange);
-    }
-  };
-
-  useEffect(() => {
-    if (profile) fetchDetections();
-  }, [profile]);
-
-  const applyFilters = (data, fClass, fSev, fDate) => {
-    let result = [...data];
-    if (fClass !== 'all') result = result.filter(d => d.class_name === fClass);
-    if (fSev !== 'all') result = result.filter(d => d.severity === fSev);
-    if (fDate.start) result = result.filter(d => d.created_at >= fDate.start);
-    if (fDate.end) {
-      const endDate = new Date(fDate.end);
-      endDate.setHours(23, 59, 59);
-      result = result.filter(d => new Date(d.created_at) <= endDate);
-    }
-    setFilteredData(result);
-  };
-
-  useEffect(() => {
-    applyFilters(detections, filterClass, filterSeverity, dateRange);
-  }, [filterClass, filterSeverity, dateRange, detections]);
-
-  const toggleSelect = (id) => {
-    setSelectedIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
-  };
-
-  const toggleSelectAll = () => {
-    if (selectedIds.length === filteredData.length) setSelectedIds([]);
-    else setSelectedIds(filteredData.map(d => d.id));
-  };
-
-  const getBase64FromUrl = async (url) => {
-    const data = await fetch(url);
-    const blob = await data.blob();
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.readAsDataURL(blob); 
-      reader.onloadend = () => resolve(reader.result);
-    });
-  };
-
-  const handleReevaluate = async () => {
-    if (selectedIds.length === 0) return alert("Vui lòng chọn ít nhất 1 ảnh!");
-    if (!window.confirm(`Bạn có chắc muốn nhận diện lại ${selectedIds.length} ảnh đã chọn?`)) return;
-
-    setIsReevaluating(true);
-    setProgress({ current: 0, total: selectedIds.length });
-
-    const selectedDetections = detections.filter(d => selectedIds.includes(d.id) && d.image_url);
-
-    let currentCount = 0;
-    for (let det of selectedDetections) {
-      try {
-        const base64Str = await getBase64FromUrl(det.image_url);
-        
-        const response = await fetch(`${hfUrl}/api/predict`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ data: [base64Str] })
-        });
-        
-        const result = await response.json();
-        const aiData = typeof result.data[0] === 'string' ? JSON.parse(result.data[0]) : result.data[0];
-        
-        if (aiData && aiData.count > 0) {
-          const bestDet = aiData.detections.reduce((prev, current) => 
-            (prev.confidence > current.confidence) ? prev : current
-          );
-
-          await supabase.from('detections').update({
-            class_name: bestDet.class_name,
-            confidence: bestDet.confidence,
-            severity: bestDet.severity || 'low'
-          }).eq('id', det.id);
-        }
-      } catch (err) {
-        console.error("Lỗi nhận diện ID:", det.id, err);
-      }
-      currentCount++;
-      setProgress({ current: currentCount, total: selectedIds.length });
-    }
-
-    setIsReevaluating(false);
-    setSelectedIds([]);
-    alert("Đã hoàn tất nhận diện lại!");
-    fetchDetections();
-  };
-
-  const handleDelete = async () => {
-    if (selectedIds.length === 0) return alert("Vui lòng chọn ít nhất 1 đối tượng để xóa!");
-    if (!window.confirm(`CẢNH BÁO: Bạn chuẩn bị xóa vĩnh viễn ${selectedIds.length} đối tượng. Bạn có chắc chắn?`)) return;
-    
-    setIsDeleting(true);
+  const { profile, user } = useAuth();
+  const [records, setRecords] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState('all');
+  const [severity, setSeverity] = useState('all');
+  const [location, setLocation] = useState('all');
+  const [dates, setDates] = useState({ start: '', end: '' });
+  const [selected, setSelected] = useState(null);
+  const [page, setPage] = useState(1);
+  const [checked, setChecked] = useState([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const fetchRecords = useCallback(async () => {
+    if (!supabase || !user) return;
+    setLoading(true);
     try {
-      const { error } = await supabase.from('detections').delete().in('id', selectedIds);
-      if (error) throw error;
-      alert(`Đã xóa thành công ${selectedIds.length} đối tượng!`);
-      setSelectedIds([]);
-      fetchDetections();
-    } catch (err) {
-      alert("Lỗi khi xóa: " + err.message);
-    } finally {
-      setIsDeleting(false);
-    }
-  };
-
-  const handleExportCSV = () => {
-    if (filteredData.length === 0) return alert("Không có dữ liệu để xuất!");
-    
-    const headers = ['ID', 'Người báo cáo', 'Loại lỗi', 'Độ tin cậy (%)', 'Mức độ', 'Vĩ độ', 'Kinh độ', 'Thời gian tạo', 'Link ảnh'];
-    
-    const csvRows = [headers.join(',')];
-    
-    filteredData.forEach(row => {
-      const values = [
-        row.id,
-        row.custom_users?.username || 'Unknown',
-        row.class_name,
-        Math.round(row.confidence * 100),
-        row.severity,
-        row.latitude,
-        row.longitude,
-        new Date(row.created_at).toLocaleString('vi-VN').replace(',', ''),
-        row.image_url || 'N/A'
-      ];
-      // Bọc giá trị bằng dấu nháy kép để tránh lỗi dấu phẩy trong nội dung
-      csvRows.push(values.map(v => `"${v}"`).join(','));
-    });
-    
-    const blob = new Blob(['\uFEFF' + csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `bao_cao_o_ga_${new Date().getTime()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  return (
-    <div style={{ padding: '20px', maxWidth: '1000px', margin: '0 auto', paddingBottom: '100px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
-        <h1 style={{ fontSize: '24px', fontWeight: '700' }}>
-          Quản lý đối tượng {profile?.role === 'admin' ? '(Admin)' : ''}
-        </h1>
-        
-        {profile?.role === 'admin' && (
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button 
-              onClick={handleExportCSV}
-              className="btn btn-secondary"
-              style={{ background: 'var(--bg-card)', color: 'var(--text-primary)', border: '1px solid var(--border-color)' }}
-            >
-              <Download size={20} /> Xuất CSV
-            </button>
-            <button 
-              onClick={handleDelete}
-              disabled={isDeleting || selectedIds.length === 0}
-              className="btn"
-              style={{ background: selectedIds.length > 0 ? 'var(--danger)' : 'var(--bg-secondary)', color: '#fff', opacity: selectedIds.length > 0 ? 1 : 0.5 }}
-            >
-              {isDeleting ? <Loader2 className="spin" size={20} /> : <Trash2 size={20} />}
-              Xóa ({selectedIds.length})
-            </button>
-            <button 
-              onClick={handleReevaluate}
-              disabled={isReevaluating || selectedIds.length === 0}
-              className="btn btn-primary"
-              style={{ background: isReevaluating ? 'var(--bg-secondary)' : 'var(--accent-gradient)' }}
-            >
-              {isReevaluating ? <Loader2 className="spin" size={20} /> : <RefreshCw size={20} />}
-              {isReevaluating ? `Đang xử lý ${progress.current}/${progress.total}...` : `Nhận diện lại (${selectedIds.length})`}
-            </button>
-          </div>
-        )}
-      </div>
-      
-      {/* Filters */}
-      <div className="glass-card" style={{ padding: '16px', marginBottom: '24px', display: 'flex', gap: '16px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <div>
-          <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Loại hư hỏng</label>
-          <select className="input-field" value={filterClass} onChange={e => setFilterClass(e.target.value)} style={{ padding: '8px', marginTop: '4px' }}>
-            <option value="all">Tất cả</option>
-            <option value="O_ga">Ổ gà</option>
-            <option value="Nut_Doc">Nứt dọc</option>
-            <option value="Nut_Mang">Nứt mảng</option>
-            <option value="Loi">Lồi</option>
-            <option value="Nut_Ngang">Nứt ngang</option>
-          </select>
-        </div>
-        <div>
-          <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Mức độ</label>
-          <select className="input-field" value={filterSeverity} onChange={e => setFilterSeverity(e.target.value)} style={{ padding: '8px', marginTop: '4px' }}>
-            <option value="all">Tất cả</option>
-            <option value="high">Nghiêm trọng (High)</option>
-            <option value="medium">Trung bình (Medium)</option>
-            <option value="low">Nhẹ (Low)</option>
-            <option value="unknown">Chưa rõ</option>
-          </select>
-        </div>
-        <div>
-          <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Từ ngày</label>
-          <input type="date" className="input-field" value={dateRange.start} onChange={e => setDateRange({...dateRange, start: e.target.value})} style={{ padding: '8px', marginTop: '4px' }} />
-        </div>
-        <div>
-          <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Đến ngày</label>
-          <input type="date" className="input-field" value={dateRange.end} onChange={e => setDateRange({...dateRange, end: e.target.value})} style={{ padding: '8px', marginTop: '4px' }} />
-        </div>
-        <button className="btn" onClick={() => {setFilterClass('all'); setFilterSeverity('all'); setDateRange({start:'', end:''})}} style={{ border: '1px solid var(--border-color)' }}>
-          Xóa bộ lọc
-        </button>
-      </div>
-      
-      {/* Table/List */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {profile?.role === 'admin' && filteredData.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '0 8px' }}>
-            <button onClick={toggleSelectAll} style={{ color: 'var(--accent-light)', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', background: 'none', border: 'none', padding: 0 }}>
-              {selectedIds.length === filteredData.length && filteredData.length > 0 ? <CheckSquare size={20} /> : <Square size={20} />}
-              <span style={{ fontSize: '14px', fontWeight: '500' }}>Chọn tất cả đang hiển thị ({filteredData.length})</span>
-            </button>
-          </div>
-        )}
-
-        {filteredData.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>Không có dữ liệu phù hợp</div>
-        ) : (
-          filteredData.map(det => (
-            <div key={det.id} className="glass-card" style={{ display: 'flex', gap: '16px', padding: '16px', alignItems: 'center', border: selectedIds.includes(det.id) ? '1px solid var(--accent-primary)' : '1px solid transparent', transition: 'all 0.2s' }}>
-              
-              {profile?.role === 'admin' && (
-                <button onClick={() => toggleSelect(det.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, color: selectedIds.includes(det.id) ? 'var(--accent-primary)' : 'var(--text-secondary)' }}>
-                  {selectedIds.includes(det.id) ? <CheckSquare size={24} /> : <Square size={24} />}
-                </button>
-              )}
-
-              {det.image_url ? (
-                <img src={det.image_url} alt={det.class_name} style={{ width: '80px', height: '80px', borderRadius: '8px', objectFit: 'cover' }} />
-              ) : (
-                <div style={{ width: '80px', height: '80px', borderRadius: '8px', background: 'var(--bg-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '24px' }}>
-                  🕳️
-                </div>
-              )}
-              
-              <div style={{ flex: 1 }}>
-                <h4 style={{ margin: 0, fontSize: '18px', color: 'var(--text-primary)' }}>{det.class_name}</h4>
-                <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <span>Tin cậy: {Math.round(det.confidence * 100)}% | Mức độ: <span style={{ color: det.severity === 'high' ? 'var(--danger)' : det.severity === 'medium' ? 'var(--warning)' : 'var(--success)', fontWeight: 'bold'}}>{det.severity}</span></span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><Calendar size={12} /> {new Date(det.created_at).toLocaleString('vi-VN')}</span>
-                  {profile?.role === 'admin' && (
-                    <span style={{ color: 'var(--accent-light)' }}>Báo cáo bởi: <b>{det.custom_users?.username || 'Unknown'}</b></span>
-                  )}
-                </div>
-              </div>
-              
-            </div>
-          ))
-        )}
-      </div>
-    </div>
-  );
+      let request = supabase.from('detections').select('*, custom_users(username)').order('created_at', { ascending: false }).limit(1000);
+      if (profile.role !== 'admin') request = request.eq('user_id', user.id);
+      const { data, error: failure } = await request;
+      if (failure) throw failure;
+      setRecords(data || []); setError('');
+    } catch (failure) { setError(failure.message); }
+    finally { setLoading(false); }
+  }, [user, profile]);
+  useEffect(() => { void fetchRecords(); }, [fetchRecords]);
+  const filtered = useMemo(() => records.filter(record => {
+    const located = validCoordinates(record.latitude, record.longitude);
+    const text = [CLASS_LABELS[record.class_name], record.class_name, record.custom_users?.username, record.notes, record.id].join(' ').toLocaleLowerCase('vi');
+    const day = new Date(record.created_at).toLocaleDateString('en-CA');
+    return (kind === 'all' || record.class_name === kind) && (severity === 'all' || record.severity === severity)
+      && (location === 'all' || (location === 'located' ? located : !located))
+      && (!dates.start || day >= dates.start) && (!dates.end || day <= dates.end)
+      && (!query.trim() || text.includes(query.trim().toLocaleLowerCase('vi')));
+  }), [records, kind, severity, location, dates, query]);
+  const locatedCount = records.filter(r => validCoordinates(r.latitude, r.longitude)).length;
+  const pageCount = Math.max(1, Math.ceil(filtered.length / 20));
+  const safePage = Math.min(page, pageCount);
+  const checkedVisible = filtered.filter(record => checked.includes(record.id));
+  function toggle(id) { setChecked(old => old.includes(id) ? old.filter(value => value !== id) : [...old, id]); }
+  async function deleteChecked() {
+    if (!checkedVisible.length || !window.confirm(`Xóa vĩnh viễn ${checkedVisible.length} ghi nhận đã chọn?`)) return;
+    setBatchBusy(true); setError(''); setMessage('');
+    try {
+      const { data, error: failure } = await supabase.from('detections').delete().in('id', checkedVisible.map(r => r.id)).select('id');
+      if (failure) throw failure;
+      if (data?.length !== checkedVisible.length) throw new Error('Một số ghi nhận chưa được xóa. Kiểm tra lại quyền và danh sách.');
+      setChecked([]); setMessage(`Đã xóa ${data.length} ghi nhận.`); await fetchRecords();
+    } catch (failure) { setError(failure.message); }
+    finally { setBatchBusy(false); }
+  }
+  async function reevaluate() {
+    const chosen = checkedVisible.filter(r => r.image_url);
+    if (!chosen.length || chosen.length > 10) { setError('Chọn từ 1 đến 10 ghi nhận có ảnh để nhận diện lại.'); return; }
+    if (!window.confirm(`Gửi ${chosen.length} ảnh tới model để nhận diện lại? Các lượt này dùng quota GPU.`)) return;
+    setBatchBusy(true); setError(''); let updated = 0;
+    try {
+      for (const record of chosen) {
+        reserveFrame(localStorage);
+        const response = await fetch(record.image_url);
+        if (!response.ok) throw new Error('Không tải được ảnh minh chứng.');
+        const result = await detectFrame({ blob: await response.blob(), sessionId: crypto.randomUUID(), capturedAt: Date.now(), confidence: 0.4 });
+        const best = result.detections.reduce((found, next) => !found || next.confidence > found.confidence ? next : found, null);
+        if (best) {
+          const { data, error: failure } = await supabase.from('detections').update({ class_name: best.class_name, confidence: best.confidence }).eq('id', record.id).select('id');
+          if (failure) throw failure;
+          if (!data?.length) throw new Error('Không có quyền cập nhật bản ghi.');
+          updated++;
+        }
+        setMessage(`Đã cập nhật ${updated}/${chosen.length} ghi nhận.`);
+      }
+    } catch (failure) { setError(`Đã cập nhật ${updated} ghi nhận. ${failure.message}`); }
+    finally { setBatchBusy(false); await fetchRecords(); }
+  }
+  function changeFilter(setter, value) { setter(value); setPage(1); }
+  function exportCSV() {
+    const columns = ['ID', 'Loại hư hỏng', 'Tin cậy', 'Mức độ', 'Vĩ độ', 'Kinh độ', 'Ngày ghi nhận', 'Người ghi nhận', 'Ghi chú'];
+    const rows = filtered.map(r => [r.id, CLASS_LABELS[r.class_name] || r.class_name, r.confidence, SEVERITY_LABELS[r.severity], r.latitude, r.longitude, r.created_at, r.custom_users?.username, r.notes]);
+    const escape = value => '"' + String(value ?? '').replaceAll('"', '""').replace(/^[=+@-]/, "'$&") + '"';
+    const blob = new Blob(['\uFEFF' + [columns, ...rows].map(row => row.map(escape).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'roadguard-ghi-nhan.csv'; link.click(); URL.revokeObjectURL(url);
+  }
+  return <main className="records-page">
+    <header className="records-header"><div><p className="eyebrow">ROADGUARD / DỮ LIỆU KHẢO SÁT</p><h1>{profile?.role === 'admin' ? 'Quản lý ghi nhận' : 'Lịch sử khảo sát'}</h1><p className="muted">Xem ảnh, kiểm tra vị trí và cập nhật thông tin hư hỏng.</p></div>
+      <div className="header-actions"><button className="btn btn-secondary" onClick={fetchRecords} disabled={loading}><RefreshCw size={18} />{loading ? 'Đang tải' : 'Làm mới'}</button><button className="btn btn-primary" onClick={exportCSV} disabled={!filtered.length}><Download size={18} />Xuất CSV</button></div></header>
+    <section className="record-metrics" aria-label="Thống kê ghi nhận"><div><span>Tổng ghi nhận</span><strong>{records.length}</strong></div><div><span>Có vị trí trên bản đồ</span><strong>{locatedCount}</strong></div><div><span>Cần bổ sung vị trí</span><strong>{records.length - locatedCount}</strong></div></section>
+    <section className="records-filters"><label className="search-field"><Search size={18} /><input aria-label="Tìm ghi nhận" placeholder="Tìm loại hư hỏng, người ghi nhận, ghi chú…" value={query} onChange={e => changeFilter(setQuery, e.target.value)} /></label>
+      <div className="filter-grid"><label>Loại hư hỏng<select value={kind} onChange={e => changeFilter(setKind, e.target.value)}><option value="all">Tất cả đối tượng</option>{Object.entries(CLASS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label>Mức độ<select value={severity} onChange={e => changeFilter(setSeverity, e.target.value)}><option value="all">Tất cả mức độ</option>{Object.entries(SEVERITY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label>Vị trí<select value={location} onChange={e => changeFilter(setLocation, e.target.value)}><option value="all">Tất cả vị trí</option><option value="located">Đã có tọa độ</option><option value="missing">Chưa có tọa độ</option></select></label>
+        <label>Từ ngày<input type="date" value={dates.start} onChange={e => changeFilter(setDates, { ...dates, start: e.target.value })} /></label><label>Đến ngày<input type="date" value={dates.end} onChange={e => changeFilter(setDates, { ...dates, end: e.target.value })} /></label></div>
+    </section>
+    {error && <p className="feedback-error" role="alert">{error}</p>}
+    {message && <p className="feedback-success" role="status">{message}</p>}
+    {profile?.role === 'admin' && <div className="batch-actions"><label><input type="checkbox" checked={filtered.length > 0 && checkedVisible.length === filtered.length} onChange={e => setChecked(e.target.checked ? filtered.map(r => r.id) : [])} />Chọn các kết quả ({checkedVisible.length})</label>
+      <button className="btn btn-secondary" disabled={batchBusy || !checkedVisible.length} onClick={reevaluate}>Nhận diện lại</button><button className="btn btn-secondary" disabled={batchBusy || !checkedVisible.length} onClick={deleteChecked}>Xóa đã chọn</button></div>}
+    <div className="list-caption"><span><SlidersHorizontal size={16} /> {filtered.length} ghi nhận phù hợp</span><button onClick={() => { setKind('all'); setSeverity('all'); setLocation('all'); setDates({ start: '', end: '' }); setQuery(''); setPage(1); }}>Đặt lại bộ lọc</button></div>
+    <section className="record-grid" aria-label="Danh sách ghi nhận">{filtered.slice((safePage - 1) * 20, safePage * 20).map(record => <article className="record-card" key={record.id} role="button" tabIndex={0} onClick={() => setSelected(record)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setSelected(record); } }}>
+      {profile?.role === 'admin' && <input className="record-check" type="checkbox" aria-label={`Chọn ghi nhận ${record.id}`} checked={checked.includes(record.id)} onClick={e => e.stopPropagation()} onChange={() => toggle(record.id)} />}
+      <div className="record-photo">{record.image_url ? <img src={record.image_url} loading="lazy" alt={CLASS_LABELS[record.class_name] || record.class_name} /> : <ImageIcon size={34} />}</div>
+      <div className="record-copy"><div className="record-card-top"><span className={`severity-pill severity-${record.severity || 'unknown'}`}>{SEVERITY_LABELS[record.severity] || 'Chưa đánh giá'}</span><span className="confidence-pill">{Math.round(record.confidence * 100)}%</span></div>
+        <h2>{CLASS_LABELS[record.class_name] || record.class_name}</h2><p>{new Date(record.created_at).toLocaleString('vi-VN')}</p><p><MapPin size={13} />{validCoordinates(record.latitude, record.longitude) ? 'Có vị trí · mở để xem' : 'Chưa có tọa độ GPS'}</p>
+        <div className="record-card-bottom"><span>{record.custom_users?.username || 'Thành viên'}</span><span>{REVIEW_LABELS[record.review_status] || 'Chờ kiểm tra'} ↗</span></div></div>
+    </article>)}</section>
+    {!loading && !filtered.length && <div className="records-empty"><Search size={28} /><h2>Chưa có ghi nhận phù hợp</h2><p>Thay đổi bộ lọc hoặc bắt đầu một phiên quét mới.</p></div>}
+    {filtered.length > 20 && <div className="pagination"><button className="btn btn-secondary" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>Trang trước</button><span>Trang {safePage}/{pageCount}</span><button className="btn btn-secondary" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>Trang sau</button></div>}
+    {selected && <DetectionEditor detection={selected} canEdit={profile?.role === 'admin'} userId={user?.id} onClose={() => setSelected(null)} onSaved={fetchRecords} />}
+  </main>;
 }

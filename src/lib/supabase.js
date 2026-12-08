@@ -7,7 +7,12 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || localStorage.g
 // For now, we fallback to localStorage for dynamic setup
 
 export const supabase = (supabaseUrl && supabaseAnonKey) 
-  ? createClient(supabaseUrl, supabaseAnonKey) 
+  ? createClient(supabaseUrl, supabaseAnonKey, { global: { fetch: (input, options = {}) => {
+    const headers = new Headers(options.headers);
+    const token = localStorage.getItem('roadguard_session');
+    if (token) headers.set('x-roadguard-session', token);
+    return fetch(input, { ...options, headers });
+  } } })
   : null;
 
 // Helper to set config dynamically

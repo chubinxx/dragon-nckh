@@ -7,7 +7,6 @@ export default function Auth() {
   const [isLogin, setIsLogin] = useState(true);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('member'); // Default for signup
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { signIn, signUp } = useAuth();
@@ -23,7 +22,7 @@ export default function Auth() {
         await signIn(username, password);
         navigate('/');
       } else {
-        await signUp(username, password, role);
+        await signUp(username, password);
         navigate('/');
       }
     } catch (err) {
@@ -72,20 +71,14 @@ export default function Auth() {
               placeholder="Mật khẩu (Độ dài tùy ý)" 
               style={{ paddingLeft: '40px' }}
               value={password}
+              minLength={isLogin ? 1 : 8}
+              autoComplete={isLogin ? 'current-password' : 'new-password'}
               onChange={(e) => setPassword(e.target.value)}
               required
             />
           </div>
 
-          {!isLogin && (
-            <div>
-              <label style={{ display: 'block', marginBottom: '8px', fontSize: '14px', color: 'var(--text-secondary)' }}>Vai trò:</label>
-              <select className="input-field" value={role} onChange={(e) => setRole(e.target.value)}>
-                <option value="member">Thành viên (Đi quét đường)</option>
-                <option value="admin">Admin (Xem thống kê tổng)</option>
-              </select>
-            </div>
-          )}
+          {!isLogin && <p className="scan-note">Tài khoản mới có quyền thành viên. Mật khẩu cần ít nhất 8 ký tự.</p>}
 
           <button type="submit" className="btn btn-primary" disabled={loading} style={{ marginTop: '8px' }}>
             {loading ? <Loader2 className="spin" size={20} /> : (isLogin ? 'Đăng Nhập' : 'Đăng Ký')}

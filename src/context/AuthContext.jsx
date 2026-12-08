@@ -1,87 +1,46 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 
 const AuthContext = createContext({});
-
-export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null);
+export function AuthProvider({ children }) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
-
   useEffect(() => {
-    // Custom Auth: Read from localStorage on mount
-    const savedUser = localStorage.getItem('roadguard_user');
-    if (savedUser) {
+    let mounted = true;
+    localStorage.removeItem('roadguard_user');
+    async function restore() {
       try {
-        const parsed = JSON.parse(savedUser);
-        setUser(parsed);
-        setProfile(parsed);
-      } catch (e) {
-        localStorage.removeItem('roadguard_user');
-      }
+        if (supabase && localStorage.getItem('roadguard_session')) {
+          const { data, error } = await supabase.rpc('roadguard_profile');
+          if (!error && data && mounted) setProfile(data);
+          else if (!error) localStorage.removeItem('roadguard_session');
+        }
+      } catch {
+        // Keep the token for a later retry when connectivity returns.
+        if (mounted) setProfile(null);
+      } finally { if (mounted) setLoading(false); }
     }
-    setLoading(false);
+    void restore();
+    return () => { mounted = false; };
   }, []);
 
-  const signIn = async (username, password) => {
-    const { data, error } = await supabase
-      .from('custom_users')
-      .select('*')
-      .eq('username', username)
-      .eq('password', password)
-      .single();
-    
-    if (error || !data) {
-      throw new Error('Sai tên đăng nhập hoặc mật khẩu');
-    }
-
-    localStorage.setItem('roadguard_user', JSON.stringify(data));
-    setUser(data);
-    setProfile(data);
-    return data;
-  };
-  
-  const signUp = async (username, password, role = 'member') => {
-    // Check if user exists
-    const { data: existing } = await supabase
-      .from('custom_users')
-      .select('id')
-      .eq('username', username)
-      .single();
-      
-    if (existing) {
-      throw new Error('Tên đăng nhập đã tồn tại!');
-    }
-
-    const { data, error } = await supabase
-      .from('custom_users')
-      .insert([{ username, password, role }])
-      .select()
-      .single();
-      
-    if (error) {
-      throw new Error('Lỗi tạo tài khoản: ' + error.message);
-    }
-    
-    localStorage.setItem('roadguard_user', JSON.stringify(data));
-    setUser(data);
-    setProfile(data);
-    return data;
-  };
-
-  const signOut = () => {
-    localStorage.removeItem('roadguard_user');
-    setUser(null);
-    setProfile(null);
-  };
-
-  return (
-    <AuthContext.Provider value={{ user, profile, loading, signIn, signUp, signOut }}>
-      {!loading && children}
-    </AuthContext.Provider>
-  );
-};
-
-export const useAuth = () => {
-  return useContext(AuthContext);
-};
+  async function authenticate(username, password, signup) {
+    if (!supabase) throw new Error('Chưa cấu hình kết nối dữ liệu.');
+    const { data, error } = await supabase.rpc('roadguard_login', { p_username: username.trim(), p_password: password, p_signup: signup });
+    if (error) throw new Error(error.code === 'PGRST202' ? 'Dịch vụ đăng nhập đang được cập nhật. Vui lòng thử lại sau.' : error.message);
+    if (!data?.token || data.error) throw new Error(data?.error || 'Không đăng nhập được.');
+    localStorage.setItem('roadguard_session', data.token);
+    setProfile(data.profile);
+    return data.profile;
+  }
+  async function signOut() {
+    try { if (supabase) await supabase.rpc('roadguard_logout'); }
+    finally { localStorage.removeItem('roadguard_session'); setProfile(null); }
+  }
+  return <AuthContext.Provider value={{ user: profile, profile, loading,
+    signIn: (username, password) => authenticate(username, password, false),
+    signUp: (username, password) => authenticate(username, password, true), signOut }}>
+    {!loading && children}
+  </AuthContext.Provider>;
+}
+export const useAuth = () => useContext(AuthContext);

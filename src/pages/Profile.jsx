@@ -31,18 +31,12 @@ export default function Profile() {
     setMessage({ text: '', type: '' });
     
     try {
-      const { error } = await supabase
-        .from('custom_users')
-        .update({ password: newPassword })
-        .eq('id', user.id);
+      const { error } = await supabase.rpc('roadguard_change_password', { p_password: newPassword });
         
       if (error) throw error;
       
-      // Update local storage manually so they don't get logged out next time they open the app
-      const updatedUser = { ...user, password: newPassword };
-      localStorage.setItem('roadguard_user', JSON.stringify(updatedUser));
-      
-      setMessage({ text: 'Đổi mật khẩu thành công!', type: 'success' });
+      await signOut();
+      navigate('/auth');
       setNewPassword('');
     } catch (err) {
       setMessage({ text: 'Lỗi: ' + err.message, type: 'error' });
@@ -96,7 +90,9 @@ export default function Profile() {
             <input 
               type="password" 
               className="input-field" 
-              placeholder="Mật khẩu mới (Độ dài tùy ý)" 
+              placeholder="Mật khẩu mới, ít nhất 8 ký tự"
+              minLength={8}
+              autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               required

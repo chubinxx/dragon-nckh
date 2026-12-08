@@ -8,6 +8,7 @@ import Scan from './pages/Scan';
 import MapPage from './pages/Map';
 import History from './pages/History';
 import Profile from './pages/Profile';
+import AdminUsers from './pages/AdminUsers';
 import { Loader2 } from 'lucide-react';
 
 const PrivateRoute = ({ children }) => {
@@ -24,7 +25,8 @@ function AppRoutes() {
         {/* Public pages */}
         <Route index element={<Dashboard />} />
         <Route path="map" element={<MapPage />} />
-        <Route path="history" element={<History />} />
+        <Route path="history" element={<PrivateRoute><History /></PrivateRoute>} />
+        <Route path="users" element={<PrivateRoute><AdminUsers /></PrivateRoute>} />
         
         {/* Protected pages */}
         <Route path="scan" element={<PrivateRoute><Scan /></PrivateRoute>} />
