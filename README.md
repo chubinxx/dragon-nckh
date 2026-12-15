@@ -58,6 +58,16 @@ Storage mode needs a separately configured bucket and policies.
 
 ## Deployment
 
+### Administrative areas
+
+The production build also applies the additive administrative-area migration,
+imports a pinned/checksummed ward polygon dataset once and backfills existing
+coordinates. Database triggers assign province/ward names on new observations
+and refresh them when coordinates change. History and map support accent-free
+ward search and cascading province/ward filters. Road descriptions are entered
+by admins; there are no automatic external reverse-geocoding calls.
+See [source, version and limitations](docs/DIA_PHAN_HANH_CHINH.md).
+
 ### Offline video + GPX demo
 
 `scripts/video_gps_demo.py` audits original MOV files and their same-name GPX

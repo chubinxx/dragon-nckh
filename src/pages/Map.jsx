@@ -8,6 +8,8 @@ import { useAuth } from '../context/AuthContext';
 import './Scan.css';
 import MapCallouts from './MapCallouts';
 import './Map.css';
+import AdministrativeFilter from '../components/AdministrativeFilter';
+import { administrativeAddress, ADMIN_STATUS, matchesAdministration } from '../lib/administrative-address';
 
 const LABELS = { O_ga: 'Ổ gà', Nut_luoi: 'Nứt lưới', Nut_Doc: 'Nứt dọc', Nut_Mang: 'Nứt mảng', Nut_Ngang: 'Nứt ngang', Loi: 'Lồi' };
 const icons = {};
@@ -77,6 +79,7 @@ function ObservationMarker({ detection: d, number, selected, onSelect, onClose, 
       <Popup><div className="map-popup">
         {d.image_url && <img src={d.image_url} alt={LABELS[d.class_name] || d.class_name} />}
         <h3>#{number} {LABELS[d.class_name] || d.class_name}</h3>
+        <p className="administrative-address"><b>{administrativeAddress(d) || 'Chưa xác định địa chỉ'}</b><br />{ADMIN_STATUS[d.admin_status] || 'Chưa xác định địa phận'}</p>
         {d.is_demo && <p><b>Dữ liệu demo · {d.dataset_name}</b><br />{d.source_video} · {d.source_frame_time_s?.toFixed(2)} giây<br />GPS {d.gps_method} · khoảng mẫu {d.gps_gap_s} giây</p>}
         <p>Tin cậy {Math.round(d.confidence * 100)}% · {d.observation_count || 1} lần quan sát</p>
         <p><b>{verified ? 'Đã xác nhận lại trên bản đồ' : 'Vị trí camera — cần xác nhận'}</b></p>
@@ -106,6 +109,7 @@ export default function MapPage() {
   const [showPhotos, setShowPhotos] = useState(true);
   const [selectedId, setSelectedId] = useState(() => new URLSearchParams(window.location.search).get('detection'));
   const [fitKey, setFitKey] = useState(0);
+  const [administration, setAdministration] = useState({ province: '', ward: '', search: '' });
   const { profile, user } = useAuth();
   const fetchDetections = useCallback(async () => {
     if (!supabase || !user || !profile) return;
@@ -131,12 +135,16 @@ export default function MapPage() {
     && !(d.latitude === 0 && d.longitude === 0 && !d.gps_timestamp));
   const classNames = [...new Set(['O_ga', 'Nut_luoi', ...located.map(d => d.class_name)])];
   const visible = located.filter(d => (objectFilter === 'all' || d.class_name === objectFilter)
+    && matchesAdministration(d, administration)
     && (filter === 'all' || (d.location_status === 'verified' ? 'verified' : 'approximate') === filter));
   return <main className="map-page">
     <div className="map-toolbar">
       <h1>Bản đồ hư hỏng</h1>
       {!user ? <Link to="/auth">Đăng nhập để xem dữ liệu quét</Link> : <>
         <p>{visible.length} vị trí · {located.filter(d => d.location_status === 'verified').length} đã xác nhận</p>
+        <details className="map-area-filter"><summary>Lọc tỉnh / thành, xã / phường{administration.province || administration.ward || administration.search ? ' · đang lọc' : ''}</summary>
+          <AdministrativeFilter value={administration} onChange={value => { setAdministration(value); setSelectedId(null); setFitKey(old => old + 1); }} />
+        </details>
         <label>Loại hư hỏng<select aria-label="Loại hư hỏng" value={objectFilter} onChange={event => { setObjectFilter(event.target.value); setSelectedId(null); setFitKey(old => old + 1); }}>
           <option value="all">Tất cả đối tượng ({located.length})</option>
           {classNames.map(name => <option key={name} value={name}>{LABELS[name] || name} ({located.filter(d => d.class_name === name).length})</option>)}

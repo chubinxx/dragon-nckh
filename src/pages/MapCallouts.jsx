@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMap } from 'react-leaflet';
 import { layoutCallouts } from '../lib/map-callout-layout';
+import { administrativeAddress } from '../lib/administrative-address';
 
 export default function MapCallouts({ detections, selectedId, onSelect, enabled, labels }) {
   const map = useMap();
@@ -46,12 +47,12 @@ export default function MapCallouts({ detections, selectedId, onSelect, enabled,
       </g>)}
     </svg>
     {view.cards.map(card => <button key={card.id} type="button" aria-label={`Xem ${labels[card.detection.class_name] || card.detection.class_name} số ${card.number}`}
-      className={`map-callout-card${card.id === selectedId ? ' is-selected' : ''}`}
+      className={`map-callout-card${card.id === selectedId ? ' is-selected' : ''}`} title={administrativeAddress(card.detection)}
       style={{ left: card.x, top: card.y, width: card.width, height: card.height }} onClick={() => onSelect(card.id)}>
       {card.detection.image_url ? <img src={card.detection.image_url} alt="" loading="lazy" /> : <span className="map-callout-no-image">{card.detection.class_name === 'O_ga' ? '🕳' : '⚠'}</span>}
       <span className="map-callout-copy"><strong>#{card.number} {labels[card.detection.class_name] || card.detection.class_name}</strong>
         <span>Tin cậy {Math.round(card.detection.confidence * 100)}%</span>
-        <small>{card.detection.location_status === 'verified' ? 'Đã xác nhận vị trí' : 'GPS camera'}</small></span>
+        <small>{card.detection.admin_ward_name || (card.detection.location_status === 'verified' ? 'Đã xác nhận vị trí' : 'GPS camera')}</small></span>
     </button>)}
     {enabled && view.visible > 0 && <div className="map-callout-hint" role="status">
       {view.zoom < 17 ? 'Phóng to để tự hiện ảnh đối tượng' : `${view.cards.length}/${view.visible} ảnh trong khung nhìn`}

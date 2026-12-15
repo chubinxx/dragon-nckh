@@ -3,11 +3,12 @@ import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { CLASS_LABELS, SEVERITY_LABELS, REVIEW_LABELS } from '../lib/detection-labels';
 import { validCoordinates } from '../lib/geo';
+import { administrativeAddress, ADMIN_STATUS } from '../lib/administrative-address';
 
 export default function DetectionEditor({ detection, canEdit, userId, onClose, onSaved }) {
   const dialog = useRef(null);
   const [draft, setDraft] = useState({ class_name: detection.class_name, severity: detection.severity || 'unknown',
-    review_status: detection.review_status || 'unreviewed', notes: detection.notes || '',
+    review_status: detection.review_status || 'unreviewed', notes: detection.notes || '', address_detail: detection.address_detail || '',
     latitude: detection.latitude ?? '', longitude: detection.longitude ?? '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -41,6 +42,9 @@ export default function DetectionEditor({ detection, canEdit, userId, onClose, o
       <div className="record-detail-photo">{detection.image_url ? <img src={detection.image_url} alt="Ảnh minh chứng hư hỏng mặt đường" /> : <p>Chưa có ảnh minh chứng</p>}
         <p>Tin cậy {Math.round(detection.confidence * 100)}% · {new Date(detection.captured_at || detection.created_at).toLocaleString('vi-VN')}</p>
         <p>Ghi nhận bởi {detection.custom_users?.username || 'Thành viên'}</p>
+        <p className="administrative-address"><b>{administrativeAddress(detection) || 'Chưa xác định địa chỉ'}</b></p>
+        <p>{ADMIN_STATUS[detection.admin_status] || 'Chưa xác định địa phận'}. Địa phận tự tính lại khi sửa tọa độ.</p>
+        {detection.admin_boundary_version && <details><summary>Nguồn địa giới tham khảo</summary><p><a href="https://github.com/thanglequoc/vietnamese-provinces-database" target="_blank" rel="noreferrer">Vietnamese Provinces Database</a> · {detection.admin_boundary_version}. Không thay thế xác nhận địa giới của cơ quan có thẩm quyền.</p></details>}
       </div>
       <form onSubmit={save} className="record-form">
         <fieldset disabled={!canEdit || busy}>
@@ -50,6 +54,7 @@ export default function DetectionEditor({ detection, canEdit, userId, onClose, o
           <div className="coordinate-fields"><label>Vĩ độ<input type="number" step="any" min="-90" max="90" value={draft.latitude} onChange={e => field('latitude', e.target.value)} /></label>
             <label>Kinh độ<input type="number" step="any" min="-180" max="180" value={draft.longitude} onChange={e => field('longitude', e.target.value)} /></label></div>
           <label>Ghi chú<textarea rows={3} maxLength={2000} value={draft.notes} onChange={e => field('notes', e.target.value)} placeholder="Thông tin kiểm tra thực tế…" /></label>
+          <label>Tên đường / vị trí mô tả<input maxLength={500} value={draft.address_detail} onChange={e => field('address_detail', e.target.value)} placeholder="Bổ sung sau khi kiểm tra thực tế" /></label>
         </fieldset>
         <p className="muted">{validCoordinates(detection.latitude, detection.longitude) ? 'GPS ghi nhận tại camera. Chỉnh tọa độ sau khi kiểm tra vị trí hư hỏng.' : 'Chưa có tọa độ. Admin có thể bổ sung sau khi xác minh.'}</p>
         {error && <p role="alert" className="feedback-error">{error}</p>}

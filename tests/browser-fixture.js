@@ -12,6 +12,10 @@ let rows = mapDemo ? Array.from({ length: 13 }, (_, i) => ({
   latitude: i < 8 ? 21.0285 + i * 0.0003 : null, longitude: i < 8 ? 105.8542 + i * 0.0003 : null,
   custom_users: { username: user.username }, notes: '', review_status: 'unreviewed', severity: 'unknown',
   created_at: new Date().toISOString(), image_url: '/tests/assets/road.webp', location_status: 'approximate',
+  admin_province_code: i < 8 ? '01' : null, admin_province_name: i < 8 ? 'Thành phố Hà Nội' : null,
+  admin_ward_code: i < 4 ? '00004' : i < 8 ? '00008' : null,
+  admin_ward_name: i < 4 ? 'Phường Ba Đình' : i < 8 ? 'Phường Ngọc Hà' : null,
+  admin_status: i < 8 ? 'resolved' : 'missing_coordinates', admin_boundary_version: 'fixture',
 })) : [];
 const count = document.getElementById('fixture-count');
 document.getElementById('fixture-db').onclick = event => {

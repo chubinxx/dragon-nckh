@@ -1,14 +1,16 @@
 // Runs only in Vercel production builds, after Vite has compiled successfully.
 // Credentials stay inside Vercel. SQL and access tests share one transaction.
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { rootCertificates } from 'node:tls';
 import pg from 'pg';
+import { importAdministrativeAreas, verifyAdministrativeAreas, BOUNDARY_VERSION } from './import-administrative-areas.mjs';
 
 const ref = 'vtjoeaacmcucibfnfrbq';
 const migrations = [
   '20261208_tracking_gps.sql', '20261208_video_gpx_demo.sql',
   '20261208173245_roadguard_secure_sessions.sql',
+  '20261215083856_administrative_areas.sql',
 ];
 const sha = value => createHash('sha256').update(value).digest('hex');
 function check(value, message) { if (!value) throw new Error(message); }
@@ -41,6 +43,7 @@ async function verifyAccess(client) {
   check((await client.query('select id from public.detections')).rowCount === 1, 'Member may only read own observations');
   check((await client.query("update public.detections set severity='high' returning id")).rowCount === 0, 'Member must not edit observations');
   await denied('select * from roadguard_private.passwords');
+  await denied('select * from roadguard_private.admin_areas');
   await client.query('RESET ROLE');
   const admin = (await client.query("select id from public.custom_users where role='admin' and is_active order by created_at limit 1")).rows[0];
   check(admin, 'No active admin exists');
@@ -94,15 +97,24 @@ async function deploy() {
       await client.query(sql.replace(/^\s*(BEGIN|COMMIT);\s*$/gm, ''));
       console.log(`RoadGuard: prepared ${name}`);
     }
+    await importAdministrativeAreas(client);
+    await verifyAdministrativeAreas(client);
+    await client.query('update public.detections set latitude=latitude where admin_boundary_version is distinct from $1 or admin_status=\'pending\'', [BOUNDARY_VERSION]);
+    const areas = (await client.query('select admin_status,count(*)::int from public.detections group by admin_status')).rows;
+    console.log('RoadGuard: observation administrative status counts:', JSON.stringify(areas));
     await verifyAccess(client);
     const after = (await client.query(snapshotSql)).rows[0];
     check(before.rows === after.rows && before.fingerprint === after.fingerprint, 'Existing photos or locations changed');
     await client.query('COMMIT');
+    await writeFile(new URL('../dist/roadguard-release.json',import.meta.url),JSON.stringify({
+      commit:process.env.VERCEL_GIT_COMMIT_SHA, administrativeDataset:BOUNDARY_VERSION,
+      wards:3321, provinces:34, databaseChecks:'passed', builtAt:new Date().toISOString(),
+    }));
     console.log(`RoadGuard: database upgrade verified and committed; ${after.rows} existing observations preserved.`);
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
     // Do not print raw connection strings, passwords, parameters, or server details.
-    console.error(`RoadGuard: upgrade failed (${error.code || error.name}); production release stopped.`);
+    console.error(`RoadGuard: upgrade failed (${error.code || error.message || error.name}); production release stopped.`);
     throw new Error('Database preparation failed. Existing production deployment was not replaced.');
   } finally { await client.end().catch(() => {}); }
 }
