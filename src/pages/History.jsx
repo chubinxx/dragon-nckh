@@ -97,7 +97,7 @@ export default function History() {
     const blob = new Blob(['\uFEFF' + [columns, ...rows].map(row => row.map(escape).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'roadguard-ghi-nhan.csv'; link.click(); URL.revokeObjectURL(url);
   }
-  return <main className="records-page">
+  return <main className={`records-page${selected ? ' has-detail-panel' : ''}`}>
     <header className="records-header"><div><p className="eyebrow">ROADGUARD / DỮ LIỆU KHẢO SÁT</p><h1>{profile?.role === 'admin' ? 'Quản lý ghi nhận' : 'Lịch sử khảo sát'}</h1><p className="muted">Xem ảnh, kiểm tra vị trí và cập nhật thông tin hư hỏng.</p></div>
       <div className="header-actions"><button className="btn btn-secondary" onClick={fetchRecords} disabled={loading}><RefreshCw size={18} />{loading ? 'Đang tải' : 'Làm mới'}</button><button className="btn btn-primary" onClick={exportCSV} disabled={!filtered.length}><Download size={18} />Xuất CSV</button></div></header>
     <section className="record-metrics" aria-label="Thống kê ghi nhận"><div><span>Tổng ghi nhận</span><strong>{records.length}</strong></div><div><span>Có vị trí trên bản đồ</span><strong>{locatedCount}</strong></div><div><span>Cần bổ sung vị trí</span><strong>{records.length - locatedCount}</strong></div></section>
@@ -113,7 +113,7 @@ export default function History() {
     {profile?.role === 'admin' && <div className="batch-actions"><label><input type="checkbox" checked={filtered.length > 0 && checkedVisible.length === filtered.length} onChange={e => setChecked(e.target.checked ? filtered.map(r => r.id) : [])} />Chọn các kết quả ({checkedVisible.length})</label>
       <button className="btn btn-secondary" disabled={batchBusy || !checkedVisible.length} onClick={reevaluate}>Nhận diện lại</button><button className="btn btn-secondary" disabled={batchBusy || !checkedVisible.length} onClick={deleteChecked}>Xóa đã chọn</button></div>}
     <div className="list-caption"><span><SlidersHorizontal size={16} /> {filtered.length} ghi nhận phù hợp</span><button onClick={() => { setKind('all'); setSeverity('all'); setLocation('all'); setDates({ start: '', end: '' }); setQuery(''); setAdministration({ province: '', ward: '', search: '' }); setPage(1); }}>Đặt lại bộ lọc</button></div>
-    <section className="record-grid" aria-label="Danh sách ghi nhận">{filtered.slice((safePage - 1) * 20, safePage * 20).map(record => <article className="record-card" key={record.id} role="button" tabIndex={0} onClick={() => setSelected(record)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setSelected(record); } }}>
+    <section className="record-grid" aria-label="Danh sách ghi nhận">{filtered.slice((safePage - 1) * 20, safePage * 20).map(record => <article className={`record-card${selected?.id === record.id ? ' is-selected' : ''}`} key={record.id} role="button" tabIndex={0} onClick={() => setSelected(record)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setSelected(record); } }}>
       {profile?.role === 'admin' && <input className="record-check" type="checkbox" aria-label={`Chọn ghi nhận ${record.id}`} checked={checked.includes(record.id)} onClick={e => e.stopPropagation()} onChange={() => toggle(record.id)} />}
       <div className="record-photo">{record.image_url ? <img src={record.image_url} loading="lazy" alt={CLASS_LABELS[record.class_name] || record.class_name} /> : <ImageIcon size={34} />}</div>
       <div className="record-copy"><div className="record-card-top"><span className={`severity-pill severity-${record.severity || 'unknown'}`}>{SEVERITY_LABELS[record.severity] || 'Chưa đánh giá'}</span><span className="confidence-pill">{Math.round(record.confidence * 100)}%</span></div>
@@ -123,6 +123,6 @@ export default function History() {
     </article>)}</section>
     {!loading && !filtered.length && <div className="records-empty"><Search size={28} /><h2>Chưa có ghi nhận phù hợp</h2><p>Thay đổi bộ lọc hoặc bắt đầu một phiên quét mới.</p></div>}
     {filtered.length > 20 && <div className="pagination"><button className="btn btn-secondary" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>Trang trước</button><span>Trang {safePage}/{pageCount}</span><button className="btn btn-secondary" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>Trang sau</button></div>}
-    {selected && <DetectionEditor detection={selected} canEdit={profile?.role === 'admin'} userId={user?.id} onClose={() => setSelected(null)} onSaved={fetchRecords} />}
+    <DetectionEditor detection={selected} canEdit={profile?.role === 'admin'} userId={user?.id} onClose={() => setSelected(null)} onSaved={updated => { setSelected(current => current?.id === updated.id ? updated : current); setRecords(old => old.map(record => record.id === updated.id ? updated : record)); }} />
   </main>;
 }
