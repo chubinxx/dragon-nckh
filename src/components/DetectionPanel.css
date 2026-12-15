@@ -42,8 +42,8 @@
 .detection-confirm-location input { width: 18px; height: 18px; min-height: 18px; flex-shrink: 0; accent-color: var(--accent-primary); }
 .detection-source { padding-top: 18px; font-size: 11px; line-height: 1.7; color: var(--text-secondary); }.detection-source summary { cursor: pointer; min-height: 32px; }.detection-source a { color: var(--accent-light); }
 .record-card.is-selected { border-color: var(--accent-primary); box-shadow: 0 0 0 2px var(--accent-primary); }
-.map-page, .records-page { transition: width 300ms cubic-bezier(.22,.8,.24,1), margin-right 300ms cubic-bezier(.22,.8,.24,1); }
-@media (min-width: 1100px) { .records-page.has-detail-panel { margin-right: var(--detail-panel-width); max-width: calc(100% - var(--detail-panel-width)); }.records-page.has-detail-panel .record-grid { grid-template-columns: 1fr; }.map-page.has-detail-panel { width: calc(100% - var(--detail-panel-width)); } }
+.map-page { transition: width 300ms cubic-bezier(.22,.8,.24,1); }
+@media (min-width: 1100px) { .map-page.has-detail-panel { width: calc(100% - var(--detail-panel-width)); } }
 @media (max-width: 760px) { .detection-panel { top: 62px; width: 100%; border-left: 0; }.detection-panel-header { padding: 16px; }.detection-panel-content { padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); }.detection-evidence img { height: 230px; }.detection-panel-header h2 { font-size: 23px; } }
 @keyframes detection-content-in { from { opacity: .45; transform: translateY(5px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .detection-panel, .map-page, .records-page { transition: none; }.detection-panel-content { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .detection-panel, .map-page { transition: none; }.detection-panel-content { animation: none; } }
